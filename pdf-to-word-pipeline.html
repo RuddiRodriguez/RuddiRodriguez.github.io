@@ -9,6 +9,7 @@
 <main id="main"><article class="wrap blog-article">
 <div class="article-header"><p class="eyebrow">DOCUMENT CONVERSION / PYTHON / AI VISION / QUALITY CHECKS</p>
 <h1>A PDF to Word pipeline that checks its own work</h1>
+<p><a href="ruddi-rodriguez-garcia-document-ai-cv.docx">Download my document processing CV (Word)</a></p>
 <p class="article-lead">No single converter handles every PDF well. This pipeline tries the cheapest reliable method first, scores every page against the source, sends only failing pages to an AI vision model, and flags the rest for a person. Each client's style lives in a profile file, so the code stays the same between projects.</p></div>
 <div class="article-body">
 
@@ -100,7 +101,7 @@ pages = [p | {"needs_review": True} if scanned and p["strategy"] == "pymupdf" el
 <tr><td>3</td><td>Rules-based extraction</td><td>0.96</td></tr>
 <tr><td>4</td><td>Rules-based extraction</td><td>0.98</td></tr>
 </tbody></table></div>
-<p>One page of four used the paid model and no page was flagged. <a href="https://github.com/RuddiRodriguez/scanned-document-digitization-samples/tree/main/pdf_to_word_pipeline_sample">See the original PDF, the Word result and the page-by-page review files ↗</a></p>
+<p>One page of four used the paid model and no page was flagged. The original PDF, Word result and page-by-page review files are in a private GitHub repository. Access is available by invitation.</p>
 </section>
 
 <section class="article-section"><h2>What this does not establish</h2>
