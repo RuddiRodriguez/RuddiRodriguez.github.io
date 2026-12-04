@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Detecting unusual changes in dashboard data · Ruddi Rodriguez Garcia</title>
+<meta name="description" content="A forecasting and anomaly detection service for dashboard time series, from model comparison to deployment and model evaluation in Azure.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css?v=13">
+</head>
+<body><a class="skip" href="#main">Skip to content</a>
+<header class="wrap"><a class="brand" href="index.html">RG<span>Ruddi Rodriguez Garcia</span></a><nav aria-label="Main navigation"><a href="index.html#project-index">All projects</a></nav></header>
+<main id="main"><article class="wrap blog-article">
+<div class="article-header"><p class="eyebrow">TIME SERIES / ANOMALY DETECTION / AZURE</p>
+<h1>When is a dashboard value unusual?</h1>
+<p class="article-lead">I built an anomaly detection service that checks the latest value of different business KPIs, explains unusual changes and returns the results to a dashboard.</p>
+<p>Client names, resource names and identifying data are omitted. Code examples are simplified to explain the approach.</p></div>
+<div class="article-body">
+<section class="article-section"><h2>The problem</h2>
+<p>A dashboard can show many different measurements: counts, monetary values and other KPIs. Each has its own scale and pattern. Some have hundreds of readings; others have only a few. Some have missing dates, and a sudden change is not always an error.</p>
+<p>The goal was to check the latest value as new dashboard data arrived, without training and maintaining a separate model for every KPI. The service also needed to return a useful explanation and avoid making users wait for all the calculations each time they opened a dashboard.</p></section>
+<section class="article-section"><h2>Preparing and understanding the data</h2>
+<p>I examined JSON snapshots stored in Azure Blob Storage and reconstructed individual time series from the dashboard data. I kept different measurements separate, counted repeated dates once where a daily history was needed, and excluded dates with conflicting values from the training comparison.</p>
+<p>The histories varied in length and completeness. A refresh could repeat an existing value rather than add a new measurement. Some graphs also had no usable dates. This mattered when choosing both the evaluation method and the way the service handled new data.</p></section>
+<section class="article-section"><h2>Comparing models without anomaly labels</h2>
+<p>The historical readings did not come with labels saying which points were genuinely anomalous. I could measure how often a method raised alerts on unchanged readings, but I could not treat those alerts as confirmed mistakes. To compare whether methods could notice a known change, I created test copies of real histories and deliberately changed selected later values. I kept the original readings separately.</p>
+<p>I tested increases and decreases, including single-point changes and shifts lasting several readings. The size of each change was based on earlier movements in that series. Each method saw the same earlier values and the same changed point. I also compared alerts on the original histories so that a method would not appear better simply because it raised more alerts.</p>
+<p>I compared six pretrained models with a median-based baseline. Tests included individual KPI histories, a held-out portion of the data, and scenarios with and without gaps. Some comparisons matched the alert rate retrospectively; they were useful for comparing detection at the same alert burden, but their thresholds used evaluation-period information and were not deployment settings. The changes were controlled test cases, not labels supplied by the business.</p>
+<p>I selected Timestral as the forecasting model based on the comparison across these tests. This was an engineering decision on the available histories, not proof that it is the best model for every KPI or that every alert is correct.</p></section>
+<section class="article-section"><h2>From forecast to alert</h2>
+<p>For a sufficiently supported series, the model uses up to 31 earlier periods to estimate the next value and a lower and upper range. The API compares the latest actual reading with those limits. If the preceding period is missing, it compares the latest forecast error with earlier forecast errors instead.</p>
+<p>Short histories need a different method. With fewer than four earlier values, the service reports insufficient data. With four to nine, it uses three statistical rules based on standard deviation, median absolute deviation and the interquartile range. At least two rules must agree before it raises an alert. The same rules also provide a fallback when a longer series does not pass the forecasting quality check.</p>
+<figure class="code-example"><figcaption><strong>Simplified method selection</strong></figcaption><pre><code>if earlier_values &lt; 4:
+    return "insufficient data"
+
+if earlier_values &lt; 10 or not forecast_quality_ok:
+    return statistical_rules.check(series)
+
+return forecasting_model.check(series)</code></pre></figure>
+<p>For an alert, the API calculates its direction and severity from how far the actual value went beyond the relevant limit. It also returns an explanation that connects the expected value, actual value and limit.</p></section>
+<section class="article-section"><h2>Azure architecture</h2>
+<p>I separated forecasting from the dashboard-facing API. Azure Machine Learning hosts the model endpoint. A FastAPI service, packaged in Docker and deployed as an Azure Container App, prepares each time series, calls the appropriate method and produces the dashboard response.</p>
+<p>Source JSON files and saved results live in Azure Blob Storage. An Azure Functions process and queue handle new or modified files. A folder index and saved results reduce repeated reads and calculations. The API accepts a folder identifier and returns the latest available results; if processing is still underway, it can wait for the results.</p>
+<figure class="code-example"><figcaption><strong>Flow, with resource names removed</strong></figcaption><pre><code>Dashboard data in Blob Storage
+    → change detection and queue
+    → prepare one time series
+    → statistical rules or Azure ML forecast
+    → alert decision and saved result
+    → dashboard calls FastAPI</code></pre></figure>
+<p>Background processing, retries and storage locks were added to reduce duplicate work and handle temporary failures. The design reduces repeated work; it does not guarantee that every request will finish within a particular time.</p></section>
+<section class="article-section"><h2>Fine-tuning and comparing a candidate</h2>
+<p>I built an Azure ML pipeline to prepare training histories, fine-tune a candidate and compare it with the current model on later readings. It uses LoRA: the original model weights stay frozen while a smaller set of additional weights learns from the new data.</p>
+<p>The comparison uses sMAPE, a forecast-error measure that can be compared across differently scaled series. Errors are averaged within each series, then across series so longer histories do not automatically dominate. The pipeline selects a candidate when its average error is lower and its deployment check passes. It records metrics, a comparison graph and a report in the job.</p>
+<figure class="code-example"><figcaption><strong>Forecast error used in the comparison</strong></figcaption><pre><code>error = 2 * abs(actual - forecast) / (abs(actual) + abs(forecast))
+series_error = mean(error for each reading in the series)
+comparison_error = mean(series_error for each series)</code></pre></figure>
+<p>When both actual and forecast are zero, this implementation assigns zero error. In one completed comparison, the previous model’s sMAPE was 39.5288% and the candidate’s was 39.4880%. The evaluation covered 163 later readings from three time series. The difference was small, and forecast error is not the same as alert accuracy.</p>
+<p>A two-month training schedule and report publishing were configured. Report publishing was tested in Azure separately; the complete scheduled training flow with the new reporting still needs verification on a scheduled run.</p></section>
+<section class="article-section"><h2>What this project demonstrates</h2>
+<p>The work brought together data inspection, model selection without labelled anomalies, statistical rules for short histories, an API for dashboard integration, Azure deployment and a way to compare future model versions. The main lesson was to make the limits of the data and the tests visible alongside the results.</p>
+<p><strong>Tools:</strong> Python, FastAPI, Timestral, statistical rules, LoRA, Azure Machine Learning, Azure Blob Storage, Azure Functions, queues, Docker and MLflow.</p></section>
+</div></article></main><footer class="wrap"><span>Ruddi Rodriguez Garcia · Project portfolio</span><a href="index.html#project-index">All projects</a></footer></body></html>
